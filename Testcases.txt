@@ -1,0 +1,47 @@
+Cricket Highlights Streaming Platform — Complete Guide
+
+Section 1 — Test Cases
+Good software is proven by its tests. Here's a full test suite organized by category.
+Highlight Filtering Tests
+TC-F01 — Single filter, wickets only. A user selects "Wickets" as their only active filter. The expected result is that only wicket events appear in their stream; sixes, fours, and other events are silently dropped.
+TC-F02 — Single filter, sixes only. Same logic but for the "Sixes" filter. Only six events should pass through to that user's client.
+TC-F03 — Multiple filters combined. A user enables both "Wickets" and "Sixes." Events of either type should appear; all other types are excluded.
+TC-F04 — All filters enabled. When every filter toggle is on, all event types flow through. Effectively no filtering occurs.
+TC-F05 — No filters enabled. When all toggles are off, the user receives nothing, even if the server is actively broadcasting events.
+TC-F06 — Invalid filter value. If a client sends an unrecognized filter name (for example, "stumping_extra_double"), the server should reject it gracefully and return an error message, not crash.
+
+Streaming Behavior Tests
+TC-S01 — Continuous playback. With a single connected client, events should arrive and display without gaps as long as the server has data to send.
+TC-S02 — Simulated buffering. Artificially delay the network with time.sleep() on the server side. The client should queue incoming events and display them in order, without skipping or duplicating any.
+TC-S03 — Late client join. A client connects mid-match. It should receive events from the point of connection onward, not from the beginning of the match.
+TC-S04 — No highlights available. The server has an empty event list. Clients should see a clear "No events available" message and the connection should remain open, waiting for future events.
+TC-S05 — Stream end. When the server finishes broadcasting all events, connected clients should receive a clean "Match ended" message and the connection should close gracefully.
+
+Edge Case Tests
+TC-E01 — Empty stream. Client connects when there is literally zero data. No crash should occur; the client should wait politely.
+TC-E02 — Malformed event from data source. The event feed sends a corrupted record (missing the event type field). The server should log the error, skip that event, and continue normally.
+TC-E03 — User disconnects mid-stream. The server should detect the broken connection, remove the user from its active sessions list, and free their resources without affecting other clients.
+TC-E04 — Reconnecting user. A user who previously disconnected reconnects. Their filter preferences from the session store should be reapplied automatically.
+TC-E05 — Duplicate filter toggle. A user rapidly toggles the same filter on and off multiple times. The final state must reflect the last action taken; no race condition should leave the filter stuck.
+
+User Interaction Tests
+TC-U01 — Independent filter toggling. User A enables "Sixes," User B enables "Wickets." At the same moment, the server broadcasts a six. User A sees it; User B does not. This verifies per-user isolation.
+TC-U02 — Mid-stream toggle. User A is receiving all event types. They disable "Fours" while streaming is active. The very next four event should not appear in their stream; wickets and sixes continue as before.
+TC-U03 — Filter toggle response time. A user changes a filter. The server should acknowledge the change within one second under normal load.
+
+Concurrent Usage Tests (Performance)
+TC-P01 — Ten simultaneous clients. Launch ten client processes at once. Each should receive events independently with no observable delay between them.
+TC-P02 — Fifty simultaneous clients (stress test). Push to fifty concurrent users. Event delivery time per client should remain under two seconds. Any client failures should be isolated.
+TC-P03 — Unique filters per user under load. With ten active users, each using a different filter combination, verify each client only receives events matching their own filter — not a neighbor's.
+TC-P04 — Server resource check. Monitor CPU and memory on the server while ten clients are connected. Memory should not grow unboundedly over a five-minute session (no memory leak).
+
+Section 2 — System Design (Architecture)
+The diagram above shows how the five main components connect. Here's what each piece does and how data flows through them.
+Data Source is where raw cricket events originate. In a prototype this is simply a Python list of dictionaries — each dictionary representing one event with fields like type, player, over, and description. In production this would be replaced by a live scoring API.
+Streaming Server is a Python process that reads from the data source and pushes events out to every connected client. It runs in a continuous loop, sleeping briefly between events to simulate real-time pacing. It uses Python's socket library (or asyncio for better scaling) to maintain open connections.
+Filter Engine sits inside the server. Every time it is about to send an event to a client, it checks that client's active filter list. If the event type is in the list, the event is sent. If not, it is silently skipped. This check is fast — just a Python in test on a set.
+Session Store is a Python dictionary (keyed by user ID) that holds each user's current filter preferences. When a user toggles a filter from their terminal, the client sends a message to the server, and the server updates this dictionary. This is why two users can have completely different views of the same match.
+Client Interface is a simple command-line program. It connects to the server, prints incoming events, and also accepts keyboard input to send filter-toggle commands back to the server. Two threads run inside it — one for receiving events, one for reading keyboard input.
+Client–Server Communication Model
+The server and clients talk over TCP sockets. A socket is like a phone call — once the connection is established, both sides can send messages freely until one side hangs up. Each message is a JSON string terminated by a newline character, making it easy to parse on either end.
+When a new client connects, the server immediately sends back a welcome message containing the client's assigned user ID. The client stores this ID and includes it in every subsequent message it sends (such as filter toggle requests). The server uses this ID to look up the correct entry in the session store.
